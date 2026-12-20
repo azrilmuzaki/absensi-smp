@@ -11,10 +11,11 @@
                 style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-size:13px;padding:12px">
                 <h4 style="margin-bottom:6px;font-size:14px">Informasi Kenaikan Kelas</h4>
                 <ul style="padding-left:16px;margin:0">
-                    <li>Siswa kelas VII akan naik ke kelas VIII.</li>
-                    <li>Siswa kelas VIII akan naik ke kelas IX.</li>
-                    <li>Siswa kelas IX akan lulus (status berubah menjadi LULUS).</li>
+                    <li>Siswa KELAS 1 akan naik ke KELAS 2.</li>
+                    <li>Siswa KELAS 2 akan naik ke KELAS 3.</li>
+                    <li>Siswa KELAS 3 akan lulus (status berubah menjadi LULUS).</li>
                     <li>Tahun ajaran asal adalah tahun ajaran yang sedang aktif saat ini.</li>
+                    <li>Buat tahun ajaran tujuan dan kelas tujuan sebelum menjalankan kenaikan.</li>
                 </ul>
             </div>
 

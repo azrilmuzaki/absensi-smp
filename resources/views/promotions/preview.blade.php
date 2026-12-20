@@ -12,6 +12,11 @@
                 <div style="font-size:13px;color:#6b7280">
                     Dari: <strong>{{ $fromYear->name }}</strong> (Aktif) ➔ Menuju: <strong>{{ $toYear->name }}</strong>
                 </div>
+                @if($hasBlockingIssues)
+                    <div class="alert alert-danger" role="alert" style="margin-top:10px">
+                        Ada kelas aktif yang formatnya belum dikenali atau kelas tujuannya belum dibuat. Eksekusi dinonaktifkan sampai diperbaiki.
+                    </div>
+                @endif
             </div>
             <form method="POST" action="{{ route('promotions.execute') }}"
                 onsubmit="return confirm('Proses Kenaikan Kelas ini bersifat MASIF. Apakah Anda yakin data penerus sudah benar?');">
@@ -19,7 +24,7 @@
                 <input type="hidden" name="from_year_id" value="{{ $fromYear->id }}">
                 <input type="hidden" name="to_year_id" value="{{ $toYear->id }}">
                 <a href="{{ route('promotions.index') }}" class="btn btn-outline" data-restore-scroll>Batal</a>
-                <button type="submit" class="btn btn-primary">Konfirmasi Eksekusi</button>
+                <button type="submit" class="btn btn-primary" @disabled($hasBlockingIssues)>Konfirmasi Eksekusi</button>
             </form>
         </div>
     </div>
@@ -42,6 +47,8 @@
                             <td>
                                 @if($entry['will_graduate'])
                                     <span class="badge badge-blue">LULUS</span>
+                                @elseif(!$entry['mapping_supported'])
+                                    <span class="badge badge-red">FORMAT KELAS TIDAK DIKENALI</span>
                                 @elseif($entry['to_class'])
                                     <strong>{{ $entry['to_class']->name }}</strong>
                                 @else
@@ -52,6 +59,8 @@
                             <td>
                                 @if($entry['will_graduate'])
                                     <span style="color:#2563eb;font-size:13px">Set sebagai alumni</span>
+                                @elseif(!$entry['mapping_supported'])
+                                    <span style="color:#dc2626;font-size:13px">Perbaiki nama kelas sebelum eksekusi</span>
                                 @elseif($entry['to_class'])
                                     <span style="color:#16a34a;font-size:13px">Naik kelas</span>
                                 @else

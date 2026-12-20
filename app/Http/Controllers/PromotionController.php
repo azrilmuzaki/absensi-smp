@@ -4,13 +4,15 @@ namespace App\Http\Controllers;
 
 use App\Models\AcademicYear;
 use App\Services\PromotionService;
+use Illuminate\Contracts\View\View;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 class PromotionController extends Controller
 {
     public function __construct(private PromotionService $service) {}
 
-    public function preview(Request $request)
+    public function preview(Request $request): View
     {
         $fromYear = AcademicYear::where('is_active', true)->firstOrFail();
 
@@ -20,15 +22,18 @@ class PromotionController extends Controller
 
         $toYear = AcademicYear::findOrFail($data['to_year_id']);
 
-        abort_if($fromYear->id === $toYear->id, 422, 'Tahun tujuan tidak boleh sama dengan tahun aktif.');
+        $yearTransitionError = $this->service->yearTransitionError($fromYear, $toYear);
+        abort_if($yearTransitionError !== null, 422, $yearTransitionError);
 
         $map = $this->service->buildPromotionMap($fromYear, $toYear);
+        $hasBlockingIssues = collect($map)->contains(fn (array $entry): bool => $entry['student_count'] > 0
+            && (! $entry['mapping_supported'] || (! $entry['will_graduate'] && $entry['to_class'] === null)));
         $years = AcademicYear::orderByDesc('start_date')->get();
 
-        return view('promotions.preview', compact('map', 'fromYear', 'toYear', 'years'));
+        return view('promotions.preview', compact('map', 'fromYear', 'toYear', 'years', 'hasBlockingIssues'));
     }
 
-    public function execute(Request $request)
+    public function execute(Request $request): RedirectResponse
     {
         $data = $request->validate([
             'from_year_id' => 'required|exists:academic_years,id',
@@ -50,7 +55,7 @@ class PromotionController extends Controller
         }
     }
 
-    public function index()
+    public function index(): View
     {
         $years = AcademicYear::orderByDesc('start_date')->get();
 
