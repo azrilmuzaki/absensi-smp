@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
+use App\Models\Attendance;
 use App\Models\AttendanceSetting;
 use App\Models\Device;
 use App\Models\RfidCard;
@@ -64,8 +65,16 @@ class DeviceApiController extends Controller
             ->whereHas('student.rfidCards', fn ($q) => $q->where('status', 'ACTIVE'))
             ->get();
 
-        // Susun format ringkas yang efisien untuk disimpan di LittleFS ESP32
-        $payload = $placements->map(function ($p) {
+        $schoolTimezone = config('app.school_timezone', 'Asia/Jakarta');
+        $today = now($schoolTimezone)->toDateString();
+        $attendanceByStudent = Attendance::query()
+            ->where('academic_year_id', $activeYear->id)
+            ->where('attendance_date', $today)
+            ->whereIn('student_id', $placements->pluck('student_id')->unique())
+            ->pluck('status', 'student_id');
+
+        // Susun data siswa dan status hari ini untuk cache lokal ESP32.
+        $payload = $placements->map(function ($p) use ($attendanceByStudent) {
             $rfid = $p->student->rfidCards->first();
 
             return [
@@ -73,6 +82,7 @@ class DeviceApiController extends Controller
                 'sid' => $p->student->id,
                 'name' => $p->student->name,
                 'class' => $p->schoolClass->name,
+                'attendance_status' => $attendanceByStudent->get($p->student->id),
             ];
         })->values();
 
@@ -86,6 +96,7 @@ class DeviceApiController extends Controller
         return response()->json([
             'success' => true,
             'synced_at' => now()->toIso8601String(),
+            'attendance_date' => $today,
             'academic_year' => $activeYear->name,
             'total_students' => $payload->count(),
             'students' => $payload,
@@ -111,14 +122,19 @@ class DeviceApiController extends Controller
             'last_seen_at' => now(),
         ]);
 
-        // Cek apakah ada sync terbaru yang perlu dilakukan
-        // (jika ada perubahan data siswa sejak last_sync_at)
+        // Refresh cache when student/card data or today's attendance changed.
         $needsSync = false;
         if ($device->last_sync_at) {
-            // Cek apakah ada rfid_cards atau students yang diubah setelah sync terakhir
+            $schoolTimezone = config('app.school_timezone', 'Asia/Jakarta');
+            $today = now($schoolTimezone)->toDateString();
+            $lastSyncDate = $device->last_sync_at->copy()->setTimezone($schoolTimezone)->toDateString();
+
             $recentChange = RfidCard::where('updated_at', '>', $device->last_sync_at)->exists()
-                || Student::where('updated_at', '>', $device->last_sync_at)->exists();
-            $needsSync = $recentChange;
+                || Student::where('updated_at', '>', $device->last_sync_at)->exists()
+                || Attendance::where('attendance_date', $today)
+                    ->where('updated_at', '>', $device->last_sync_at)
+                    ->exists();
+            $needsSync = $lastSyncDate !== $today || $recentChange;
         } else {
             $needsSync = true; // Belum pernah sync → minta sync sekarang
         }

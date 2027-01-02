@@ -84,9 +84,11 @@ struct Student {
     int    sid;
     String name;
     String className;
+    String attendanceStatus;
 };
 Student studentCache[500];
 int     cacheCount = 0;
+String  cacheAttendanceDate;
 
 // ─────────────────────────────────────────────────────────
 // Struktur antrian offline
@@ -112,7 +114,7 @@ String batasScan    = "10:00:00";
 
 String getTimestamp() {
     struct tm timeinfo;
-    if (!getLocalTime(&timeinfo)) return "";
+    if (!getLocalTime(&timeinfo, 25)) return "";
     char buf[30];
     strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S+07:00", &timeinfo);
     return String(buf);
@@ -120,7 +122,7 @@ String getTimestamp() {
 
 String getTimeOnly() {
     struct tm timeinfo;
-    if (!getLocalTime(&timeinfo)) return "00:00:00";
+    if (!getLocalTime(&timeinfo, 25)) return "";
     char buf[10];
     strftime(buf, sizeof(buf), "%H:%M:%S", &timeinfo);
     return String(buf);
@@ -508,10 +510,13 @@ void loadCacheFromFS() {
             s["uid"].as<String>(),
             s["sid"].as<int>(),
             s["name"].as<String>(),
-            s["class"].as<String>()
+            s["class"].as<String>(),
+            s["attendance_status"].as<String>()
         };
         cacheCount++;
     }
+
+    cacheAttendanceDate = doc["attendance_date"].as<String>();
 
     // Load settings
     if (doc.containsKey("settings")) {
@@ -572,6 +577,102 @@ Student* findStudentByUID(String uid) {
         if (studentCache[i].uid == uid) return &studentCache[i];
     }
     return nullptr;
+}
+
+void persistAttendanceCache() {
+    if (!LittleFS.exists(CACHE_FILE)) {
+        return;
+    }
+
+    File source = LittleFS.open(CACHE_FILE, "r");
+    if (!source) {
+        return;
+    }
+
+    DynamicJsonDocument doc(65536);
+    const DeserializationError error = deserializeJson(doc, source);
+    source.close();
+    if (error) {
+        Serial.println("Cache attendance JSON error: " + String(error.c_str()));
+        return;
+    }
+
+    doc["attendance_date"] = cacheAttendanceDate;
+    JsonArray students = doc["students"].as<JsonArray>();
+    for (JsonObject cachedStudent : students) {
+        Student* student = findStudentByUID(cachedStudent["uid"].as<String>());
+        if (student) {
+            cachedStudent["attendance_status"] = student->attendanceStatus;
+        }
+    }
+
+    File destination = LittleFS.open(CACHE_FILE, "w");
+    if (destination) {
+        serializeJson(doc, destination);
+        destination.close();
+    }
+}
+
+void resetAttendanceCacheForDate(const String& date) {
+    if (date.length() != 10 || cacheAttendanceDate == date) {
+        return;
+    }
+
+    cacheAttendanceDate = date;
+    for (int i = 0; i < cacheCount; i++) {
+        studentCache[i].attendanceStatus = "";
+    }
+    persistAttendanceCache();
+}
+
+void updateCachedAttendanceStatus(const String& uid, const String& status, const String& date) {
+    resetAttendanceCacheForDate(date);
+    Student* student = findStudentByUID(uid);
+    if (!student) {
+        return;
+    }
+
+    student->attendanceStatus = status;
+    persistAttendanceCache();
+}
+
+void showImmediateTapResult(const String& uid, const String& timestamp) {
+    const String attendanceDate = timestamp.length() >= 10 ? timestamp.substring(0, 10) : "";
+    resetAttendanceCacheForDate(attendanceDate);
+
+    Student* student = findStudentByUID(uid);
+    if (!student) {
+        lcdPrint("KARTU TIDAK", "TERDAFTAR");
+        buzz(3, 45);
+        return;
+    }
+
+    if (student->attendanceStatus.length() > 0) {
+        lcdPrint(student->name, "SUDAH ABSEN");
+        buzz(1, 45);
+        return;
+    }
+
+    String timeNow = timestamp.length() >= 19 ? timestamp.substring(11, 19) : getTimeOnly();
+    if (timeNow.length() == 0) {
+        lcdPrint(student->name, "CEK KE SERVER");
+        buzz(1, 45);
+        return;
+    }
+    if (timeNow < jamMasuk) {
+        lcdPrint(student->name, "BELUM WAKTUNYA");
+        buzz(1, 45);
+        return;
+    }
+    if (timeNow > batasScan) {
+        lcdPrint(student->name, "ABSENSI DITUTUP");
+        buzz(3, 45);
+        return;
+    }
+
+    const String status = timeNow <= jamTerlambat ? "HADIR" : "TERLAMBAT";
+    lcdPrint(student->name, status);
+    buzz(status == "HADIR" ? 1 : 2, 45);
 }
 
 bool isInAbsenceWindow() {
@@ -699,13 +800,13 @@ void processOnline(String uid, String ts) {
         Student* s = findStudentByUID(uid);
         if (s) {
             String status = isLate() ? "TERLAMBAT" : "HADIR";
+            if (isInAbsenceWindow()) {
+                updateCachedAttendanceStatus(uid, status, ts.substring(0, 10));
+            }
             lcdPrint(s->name, status == "TERLAMBAT" ? "OFFLINE - TELAT" : "OFFLINE - HADIR");
-            buzz(s ? 2 : 4, 100);
         } else {
             lcdPrint("KARTU TIDAK ADA", "DISIMPAN LOKAL");
-            buzz(3, 150);
         }
-        delay(2500);
         showReadyScreen();
         return;
     }
@@ -727,10 +828,12 @@ void processOnline(String uid, String ts) {
     Serial.println("[TAP] Code=" + code + " Name=" + name + " Status=" + status);
 
     if (code == "SUCCESS") {
+        updateCachedAttendanceStatus(uid, status, ts.substring(0, 10));
         String line2 = (status == "HADIR") ? "HADIR - BERHASIL" : "TERLAMBAT";
         buzz(status == "HADIR" ? 1 : 2, 120);
         lcdPrintAttendanceResult(name, line2);
     } else if (code == "DUPLICATE") {
+        updateCachedAttendanceStatus(uid, status, ts.substring(0, 10));
         buzz(1, 50);
         lcdPrintAttendanceResult(name, status == "TERLAMBAT" ? "SUDAH TERLAMBAT" : "SUDAH HADIR");
     } else if (code == "UNKNOWN_CARD") {
@@ -764,18 +867,14 @@ void processOffline(String uid, String ts) {
     Student* s = findStudentByUID(uid);
 
     if (!s) {
-        lcdPrint("KARTU BELUM ADA", "CEK SAAT ONLINE");
-        buzz(4, 150);
-        delay(2500);
-        showReadyScreen();
+        return;
+    }
+
+    if (s->attendanceStatus.length() > 0) {
         return;
     }
 
     if (!isInAbsenceWindow()) {
-        lcdPrint("ABSENSI TUTUP", "CEK JAM SEKOLAH");
-        buzz(2, 150);
-        delay(2000);
-        showReadyScreen();
         return;
     }
 
@@ -786,11 +885,8 @@ void processOffline(String uid, String ts) {
     if (queueCount < MAX_QUEUE_SIZE) {
         offlineQueue[queueCount++] = {uid, ts, ikey};
         saveQueueToFS();
+        updateCachedAttendanceStatus(uid, status, ts.substring(0, 10));
     }
-
-    buzz(status == "HADIR" ? 1 : 2, 120);
-    lcdPrintAttendanceResult(s->name, status == "TERLAMBAT" ? "OFFLINE - TELAT" : "OFFLINE - HADIR");
-    showReadyScreen();
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -936,15 +1032,47 @@ void loop() {
         ESP.restart();
     }
 
-    // Cek koneksi WiFi & reconnect otomatis
+    // Dahulukan tap; semua panggilan jaringan berkala dijalankan setelah reader diperiksa.
+    if (rfid.PICC_IsNewCardPresent() && rfid.PICC_ReadCardSerial()) {
+        String uid = "";
+        for (byte i = 0; i < rfid.uid.size; i++) {
+            if (rfid.uid.uidByte[i] < 0x10) uid += "0";
+            uid += String(rfid.uid.uidByte[i], HEX);
+        }
+        uid.toUpperCase();
+
+        rfid.PICC_HaltA();
+        rfid.PCD_StopCrypto1();
+
+        // Abaikan pembacaan berulang dari kartu yang sama selama 3 detik.
+        if (uid == lastUID && millis() - lastScanBlock < 3000) {
+            return;
+        }
+        lastUID = uid;
+        lastScanBlock = millis();
+
+        String timestamp = getTimestamp();
+        Serial.println("[SCAN] UID=" + uid + " ts=" + timestamp);
+
+        // Show the cached attendance result before starting any network request.
+        showImmediateTapResult(uid, timestamp);
+
+        if (isOnline) {
+            processOnline(uid, timestamp);
+        } else {
+            processOffline(uid, timestamp);
+        }
+
+        return;
+    }
+
+    // Cek koneksi WiFi & reconnect otomatis.
     if (WiFi.status() != WL_CONNECTED) {
         if (isOnline) {
             isOnline = false;
             wifiDisconnectedAt = now;
             lastWifiReconnectAt = now;
             lcdPrint("WIFI TERPUTUS", "MODE OFFLINE");
-            delay(1000);
-            showReadyScreen();
         }
 
         if (wifiDisconnectedAt == 0) {
@@ -964,53 +1092,20 @@ void loop() {
         isOnline = true;
         wifiDisconnectedAt = 0;
         lcdPrint("WIFI TERHUBUNG", "KIRIM DATA...");
-        delay(500);
         flushOfflineQueue();
         sendHeartbeat();
         showReadyScreen();
     }
 
-    // Heartbeat
+    // Heartbeat.
     if (isOnline && now - lastHeartbeat > HEARTBEAT_INTERVAL) {
         sendHeartbeat();
     }
 
-    // Sync periodik
+    // Sinkronisasi periodik.
     if (isOnline && needsSync && now - lastSync > SYNC_INTERVAL) {
         syncFromServer();
         flushOfflineQueue();
         showReadyScreen();
-    }
-
-    // ── BACA RFID ────────────────────────────────────────
-    if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) {
-        return;
-    }
-
-    // Format UID ke hex string (uppercase)
-    String uid = "";
-    for (byte i = 0; i < rfid.uid.size; i++) {
-        if (rfid.uid.uidByte[i] < 0x10) uid += "0";
-        uid += String(rfid.uid.uidByte[i], HEX);
-    }
-    uid.toUpperCase();
-
-    rfid.PICC_HaltA();
-    rfid.PCD_StopCrypto1();
-
-    // Debounce: abaikan scan yang sama dalam 3 detik
-    if (uid == lastUID && millis() - lastScanBlock < 3000) {
-        return;
-    }
-    lastUID       = uid;
-    lastScanBlock = millis();
-
-    String ts = getTimestamp();
-    Serial.println("[SCAN] UID=" + uid + " ts=" + ts);
-
-    if (isOnline) {
-        processOnline(uid, ts);
-    } else {
-        processOffline(uid, ts);
     }
 }
