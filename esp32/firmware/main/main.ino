@@ -1040,6 +1040,8 @@ void loop() {
             processOffline(uid, timestamp);
         }
 
+        delay(2500);
+        showReadyScreen();
         return;
     }
 
