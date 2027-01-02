@@ -806,32 +806,24 @@ void processOnline(String uid, String ts) {
             offlineQueue[queueCount++] = {uid, ts, ikey};
             saveQueueToFS();
         }
-        // Feedback dari cache lokal
+        // The local result is already on the LCD; keep it visible while queuing.
         Student* s = findStudentByUID(uid);
         if (s) {
             String status = isLate() ? "TERLAMBAT" : "HADIR";
             if (isInAbsenceWindow()) {
                 updateCachedAttendanceStatus(uid, status, ts.substring(0, 10));
             }
-            lcdPrint(s->name, status == "TERLAMBAT" ? "OFFLINE - TELAT" : "OFFLINE - HADIR");
-        } else {
-            lcdPrint("KARTU TIDAK ADA", "DISIMPAN LOKAL");
         }
-        showReadyScreen();
         return;
     }
 
     DynamicJsonDocument doc(512);
     if (deserializeJson(doc, resp) != DeserializationError::Ok) {
-        lcdPrint("RESPON SERVER", "GAGAL DIBACA");
-        buzz(2, 200);
-        delay(2500);
-        showReadyScreen();
+        Serial.println("[TAP] Respons server gagal dibaca; hasil lokal tetap ditampilkan.");
         return;
     }
 
     String code    = doc["code"].as<String>();
-    String message = doc["message"].as<String>();
     String status  = doc["status"].as<String>();
     String name    = doc["student"].as<String>();
 
@@ -839,34 +831,9 @@ void processOnline(String uid, String ts) {
 
     if (code == "SUCCESS") {
         updateCachedAttendanceStatus(uid, status, ts.substring(0, 10), false);
-        String line2 = (status == "HADIR") ? "HADIR - BERHASIL" : "TERLAMBAT";
-        buzz(status == "HADIR" ? 1 : 2, 120);
-        lcdPrintAttendanceResult(name, line2);
     } else if (code == "DUPLICATE") {
         updateCachedAttendanceStatus(uid, status, ts.substring(0, 10), false);
-        buzz(1, 50);
-        lcdPrintAttendanceResult(name, status == "TERLAMBAT" ? "SUDAH TERLAMBAT" : "SUDAH HADIR");
-    } else if (code == "UNKNOWN_CARD") {
-        lcdPrint("KARTU TIDAK", "TERDAFTAR");
-        buzz(3, 150);
-    } else if (code == "HOLIDAY") {
-        lcdPrint("HARI LIBUR", "ABSENSI DITUTUP");
-        buzz(2, 100);
-    } else if (code == "TOO_EARLY") {
-        lcdPrint("BELUM WAKTUNYA", "TUNGGU JAM MASUK");
-        buzz(1, 80);
-    } else if (code == "TOO_LATE") {
-        lcdPrint("ABSENSI DITUTUP", "HUBUNGI GURU");
-        buzz(3, 100);
-    } else {
-        lcdPrint("ABSEN GAGAL", message);
-        buzz(2, 200);
     }
-
-    if (code != "SUCCESS" && code != "DUPLICATE") {
-        delay(2500);
-    }
-    showReadyScreen();
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
