@@ -32,6 +32,7 @@
 // ── File Path LittleFS ────────────────────────────────────
 #define CACHE_FILE    "/students.json"
 #define QUEUE_FILE    "/queue.json"
+#define ATTENDANCE_FILE "/attendance.json"
 #define SETTINGS_FILE "/settings.json"
 
 // ── PIN ───────────────────────────────────────────────────
@@ -518,6 +519,30 @@ void loadCacheFromFS() {
 
     cacheAttendanceDate = doc["attendance_date"].as<String>();
 
+    if (LittleFS.exists(ATTENDANCE_FILE)) {
+        File attendanceFile = LittleFS.open(ATTENDANCE_FILE, "r");
+        if (attendanceFile) {
+            DynamicJsonDocument attendanceDoc(32768);
+            const DeserializationError attendanceError = deserializeJson(attendanceDoc, attendanceFile);
+            attendanceFile.close();
+
+            if (!attendanceError) {
+                const String savedDate = attendanceDoc["date"].as<String>();
+                if (cacheAttendanceDate.length() == 0 || cacheAttendanceDate == savedDate) {
+                    cacheAttendanceDate = savedDate;
+                    JsonObject statuses = attendanceDoc["statuses"].as<JsonObject>();
+                    for (int i = 0; i < cacheCount; i++) {
+                        if (statuses.containsKey(studentCache[i].uid)) {
+                            studentCache[i].attendanceStatus = statuses[studentCache[i].uid].as<String>();
+                        }
+                    }
+                } else {
+                    LittleFS.remove(ATTENDANCE_FILE);
+                }
+            }
+        }
+    }
+
     // Load settings
     if (doc.containsKey("settings")) {
         jamMasuk     = doc["settings"]["jam_masuk"].as<String>();
@@ -580,33 +605,16 @@ Student* findStudentByUID(String uid) {
 }
 
 void persistAttendanceCache() {
-    if (!LittleFS.exists(CACHE_FILE)) {
-        return;
-    }
-
-    File source = LittleFS.open(CACHE_FILE, "r");
-    if (!source) {
-        return;
-    }
-
-    DynamicJsonDocument doc(65536);
-    const DeserializationError error = deserializeJson(doc, source);
-    source.close();
-    if (error) {
-        Serial.println("Cache attendance JSON error: " + String(error.c_str()));
-        return;
-    }
-
-    doc["attendance_date"] = cacheAttendanceDate;
-    JsonArray students = doc["students"].as<JsonArray>();
-    for (JsonObject cachedStudent : students) {
-        Student* student = findStudentByUID(cachedStudent["uid"].as<String>());
-        if (student) {
-            cachedStudent["attendance_status"] = student->attendanceStatus;
+    DynamicJsonDocument doc(32768);
+    doc["date"] = cacheAttendanceDate;
+    JsonObject statuses = doc.createNestedObject("statuses");
+    for (int i = 0; i < cacheCount; i++) {
+        if (studentCache[i].attendanceStatus.length() > 0) {
+            statuses[studentCache[i].uid] = studentCache[i].attendanceStatus;
         }
     }
 
-    File destination = LittleFS.open(CACHE_FILE, "w");
+    File destination = LittleFS.open(ATTENDANCE_FILE, "w");
     if (destination) {
         serializeJson(doc, destination);
         destination.close();
@@ -625,7 +633,7 @@ void resetAttendanceCacheForDate(const String& date) {
     persistAttendanceCache();
 }
 
-void updateCachedAttendanceStatus(const String& uid, const String& status, const String& date) {
+void updateCachedAttendanceStatus(const String& uid, const String& status, const String& date, bool persist = true) {
     resetAttendanceCacheForDate(date);
     Student* student = findStudentByUID(uid);
     if (!student) {
@@ -633,7 +641,9 @@ void updateCachedAttendanceStatus(const String& uid, const String& status, const
     }
 
     student->attendanceStatus = status;
-    persistAttendanceCache();
+    if (persist) {
+        persistAttendanceCache();
+    }
 }
 
 void showImmediateTapResult(const String& uid, const String& timestamp) {
@@ -828,12 +838,12 @@ void processOnline(String uid, String ts) {
     Serial.println("[TAP] Code=" + code + " Name=" + name + " Status=" + status);
 
     if (code == "SUCCESS") {
-        updateCachedAttendanceStatus(uid, status, ts.substring(0, 10));
+        updateCachedAttendanceStatus(uid, status, ts.substring(0, 10), false);
         String line2 = (status == "HADIR") ? "HADIR - BERHASIL" : "TERLAMBAT";
         buzz(status == "HADIR" ? 1 : 2, 120);
         lcdPrintAttendanceResult(name, line2);
     } else if (code == "DUPLICATE") {
-        updateCachedAttendanceStatus(uid, status, ts.substring(0, 10));
+        updateCachedAttendanceStatus(uid, status, ts.substring(0, 10), false);
         buzz(1, 50);
         lcdPrintAttendanceResult(name, status == "TERLAMBAT" ? "SUDAH TERLAMBAT" : "SUDAH HADIR");
     } else if (code == "UNKNOWN_CARD") {
